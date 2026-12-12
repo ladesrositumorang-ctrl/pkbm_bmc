@@ -430,3 +430,20 @@ body.is-auth { background: #ffff; }
   .cards-grid { grid-template-columns: repeat(2, 90mm); gap: 0; }
   .id-card { border: .2mm dashed #888; border-radius: 0; }
 }
+
+
+/* ---------- Log aktivitas Pimpinan ---------- */
+.activity-filters { align-items: flex-end; }
+.activity-filters .field { min-width: 10rem; }
+.activity-panel { overflow: hidden; }
+.activity-table { min-width: 850px; }
+.activity-time { min-width: 9.5rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.activity-description { min-width: 17rem; }
+.activity-details { min-width: 7rem; }
+.activity-details summary { color: var(--pen); cursor: pointer; font-size: .82rem; font-weight: 700; }
+.activity-details small { display: block; margin-top: .5rem; color: var(--muted); font-weight: 700; }
+.activity-details pre { max-width: 21rem; margin: .25rem 0 .5rem; padding: .55rem; overflow: auto; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); color: var(--ink-2); font: .74rem/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.activity-foot { padding: .8rem 1rem; border-top: 1px solid var(--line); }
+@media (max-width: 640px) {
+  .activity-filters .field, .activity-filters .btn { width: 100%; }
+}
