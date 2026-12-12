@@ -1,0 +1,67 @@
+<%- include('partials/header', { title: 'Log Aktivitas' }) %>
+<section class="page-head">
+  <div>
+    <h1>Log aktivitas</h1>
+    <p class="lead">Riwayat tindakan pengguna pada sistem Absensi PKBM BMC.</p>
+  </div>
+  <div class="page-actions">
+    <span class="tag"><%= logs.length %> aktivitas ditampilkan</span>
+  </div>
+</section>
+
+<form method="get" action="/activity-logs" class="panel filter-panel no-print activity-filters">
+  <label class="field"><span>Dari tanggal</span><input type="date" name="from" value="<%= filters.from %>"></label>
+  <label class="field"><span>Sampai tanggal</span><input type="date" name="to" value="<%= filters.to %>"></label>
+  <label class="field"><span>Pengguna</span>
+    <select name="actor">
+      <option value="">Semua pengguna</option>
+      <% actors.forEach(actor => { %>
+        <option value="<%= actor.actor_id %>" <%= filters.actor === String(actor.actor_id) ? 'selected' : '' %>><%= actor.actor_name %> · <%= actor.actor_role %></option>
+      <% }) %>
+    </select>
+  </label>
+  <label class="field"><span>Jenis aktivitas</span>
+    <select name="action">
+      <option value="">Semua aktivitas</option>
+      <% actionOptions.forEach(option => { %>
+        <option value="<%= option.value %>" <%= filters.action === option.value ? 'selected' : '' %>><%= option.label %></option>
+      <% }) %>
+    </select>
+  </label>
+  <button class="btn" type="submit">Terapkan filter</button>
+  <a class="btn btn-ghost" href="/activity-logs">Reset</a>
+</form>
+
+<section class="panel table-panel activity-panel">
+  <div class="table-wrap">
+    <table class="table activity-table">
+      <thead>
+        <tr><th>Waktu (WIB)</th><th>Pengguna</th><th>Aktivitas</th><th>Keterangan</th><th>Detail perubahan</th></tr>
+      </thead>
+      <tbody>
+        <% logs.forEach(log => { %>
+          <tr>
+            <td class="activity-time"><%= log.created_at %></td>
+            <td><div class="cell-person"><strong><%= log.actor_name %></strong><small><%= log.actor_role %><%= log.actor_username ? ' · ' + log.actor_username : '' %></small></div></td>
+            <td><span class="tag"><%= log.actionLabel %></span></td>
+            <td class="activity-description"><%= log.description %></td>
+            <td>
+              <% if (log.old_value || log.new_value) { %>
+                <details class="activity-details">
+                  <summary>Lihat detail</summary>
+                  <% if (log.old_value) { %><small>Sebelum</small><pre><%= log.old_value %></pre><% } %>
+                  <% if (log.new_value) { %><small>Sesudah</small><pre><%= log.new_value %></pre><% } %>
+                </details>
+              <% } else { %><span class="muted">–</span><% } %>
+            </td>
+          </tr>
+        <% }) %>
+        <% if (!logs.length) { %>
+          <tr><td colspan="5" class="empty-row">Belum ada aktivitas yang cocok dengan filter.</td></tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+  <div class="activity-foot muted small">Log hanya dapat dilihat oleh Pimpinan. Halaman menampilkan maksimal 300 aktivitas terbaru sesuai filter.</div>
+</section>
+<%- include('partials/footer') %>
