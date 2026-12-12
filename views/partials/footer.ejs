@@ -8,6 +8,9 @@
       <a href="/attendance" <%- currentPath === '/attendance' ? 'class="active" aria-current="page"' : '' %>><svg class="icon"><use href="#i-check"/></svg><span>Absensi</span></a>
       <a class="tab-scan <%= currentPath === '/scan' ? 'active' : '' %>" href="/scan" <%- currentPath === '/scan' ? 'aria-current="page"' : '' %>><span class="tab-scan-disc"><svg class="icon"><use href="#i-scan"/></svg></span><span>Pindai</span></a>
     <% } %>
+    <% if (user.role === 'pimpinan') { %>
+      <a href="/activity-logs" <%- currentPath.startsWith('/activity-logs') ? 'class="active" aria-current="page"' : '' %>><svg class="icon"><use href="#i-history"/></svg><span>Aktivitas</span></a>
+    <% } %>
     <a href="/recap" <%- currentPath === '/recap' ? 'class="active" aria-current="page"' : '' %>><svg class="icon"><use href="#i-chart"/></svg><span>Rekap</span></a>
     <a href="/members" <%- currentPath.startsWith('/members') ? 'class="active" aria-current="page"' : '' %>><svg class="icon"><use href="#i-users"/></svg><span>Anggota</span></a>
   </nav>

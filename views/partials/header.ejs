@@ -17,6 +17,7 @@
     nav.push({ href: '/scan', label: 'Pindai QR', short: 'Pindai', icon: 'scan', primary: true });
     nav.push({ href: '/attendance', label: 'Input absensi', short: 'Absensi', icon: 'check' });
   }
+  if (user.role === 'pimpinan') nav.push({ href: '/activity-logs', label: 'Log aktivitas', short: 'Aktivitas', icon: 'history' });
   nav.push({ href: '/recap', label: 'Rekap & laporan', short: 'Rekap', icon: 'chart' });
   nav.push({ href: '/members', label: 'Data anggota', short: 'Anggota', icon: 'users' });
   const isActive = (href) => href === '/' ? currentPath === '/' : currentPath === href || currentPath.startsWith(href + '/');
