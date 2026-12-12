@@ -32,6 +32,26 @@ CREATE TABLE IF NOT EXISTS attendance (
   UNIQUE (member_id, date)
 );
 CREATE INDEX IF NOT EXISTS idx_att_date ON attendance(date);
+
+-- Catatan audit aktivitas pengguna. Tidak memakai foreign key agar riwayat tetap ada
+-- walaupun akun pengguna atau anggota dihapus dari tabel operasional.
+CREATE TABLE IF NOT EXISTS activity_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id INTEGER,
+  actor_username TEXT,
+  actor_name TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  action TEXT NOT NULL,
+  entity_type TEXT,
+  entity_id INTEGER,
+  description TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_activity_created_at ON activity_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_activity_actor ON activity_logs(actor_id);
+CREATE INDEX IF NOT EXISTS idx_activity_action ON activity_logs(action);
 `);
 
 // ---------- Migrasi fitur absen QR ----------

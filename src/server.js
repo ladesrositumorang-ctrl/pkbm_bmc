@@ -73,6 +73,13 @@ const requireAdminApi = (req, res, next) => {
   next();
 };
 
+const requirePimpinan = (req, res, next) => {
+  if (!req.session.user) return res.redirect("/login");
+  if (req.session.user.role !== "pimpinan")
+    return res.status(403).send("Akses ditolak: khusus pimpinan.");
+  next();
+};
+
 const today = () =>
   new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
 const validDate = (d) => (DATE_RE.test(d || "") ? d : today());
@@ -87,6 +94,60 @@ const nowJakarta = () => {
     }),
   };
 };
+
+// Pencatatan audit memakai waktu server zona Asia/Jakarta.
+// Nilai sebelum/sesudah hanya berisi data operasional, tidak pernah token QR atau password.
+function recordActivity(user, entry) {
+  if (!user) return;
+  const { date, time } = nowJakarta();
+  const serialize = (value) =>
+    value === null || value === undefined ? null : JSON.stringify(value);
+  db.prepare(`
+    INSERT INTO activity_logs
+      (actor_id, actor_username, actor_name, actor_role, action,
+       entity_type, entity_id, description, old_value, new_value, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    user.id || null,
+    user.username || null,
+    user.name || user.username || "Pengguna",
+    user.role || "unknown",
+    entry.action,
+    entry.entityType || null,
+    entry.entityId || null,
+    entry.description,
+    serialize(entry.oldValue),
+    serialize(entry.newValue),
+    `${date} ${time}`,
+  );
+}
+
+const ACTIVITY_LABELS = {
+  login: "Login",
+  logout: "Logout",
+  member_create: "Tambah anggota",
+  member_update: "Ubah data anggota",
+  member_activate: "Aktifkan anggota",
+  member_deactivate: "Nonaktifkan anggota",
+  member_delete: "Hapus anggota",
+  qr_regenerate: "Perbarui QR anggota",
+  qr_attendance: "Absensi melalui QR",
+  qr_duplicate: "Pemindaian QR berulang",
+  attendance_create: "Input absensi manual",
+  attendance_update: "Koreksi absensi manual",
+};
+const ACTIVITY_ACTIONS = Object.keys(ACTIVITY_LABELS);
+
+const memberAuditValue = (member) =>
+  member
+    ? {
+        code: member.code,
+        name: member.name,
+        type: member.type,
+        class_name: member.class_name || null,
+        active: Boolean(member.active),
+      }
+    : null;
 const shiftDate = (dateStr, days) => {
   const d = new Date(dateStr + "T00:00:00Z");
   d.setUTCDate(d.getUTCDate() + days);
@@ -332,13 +393,29 @@ app.post("/login", (req, res) => {
       .render("login", { error: "Username atau password salah." });
   }
   req.session.regenerate(() => {
-    req.session.user = { id: u.id, name: u.name, role: u.role };
+    req.session.user = {
+      id: u.id,
+      username: u.username,
+      name: u.name,
+      role: u.role,
+    };
+    recordActivity(req.session.user, {
+      action: "login",
+      entityType: "session",
+      description: "Berhasil masuk ke sistem.",
+    });
     res.redirect("/");
   });
 });
-app.post("/logout", (req, res) =>
-  req.session.destroy(() => res.redirect("/login")),
-);
+app.post("/logout", (req, res) => {
+  const user = req.session.user;
+  recordActivity(user, {
+    action: "logout",
+    entityType: "session",
+    description: "Keluar dari sistem.",
+  });
+  req.session.destroy(() => res.redirect("/login"));
+});
 
 // ---------- Dashboard ----------
 app.get("/", requireLogin, (req, res) => {
@@ -429,6 +506,9 @@ app.post("/members", requireAdmin, (req, res) => {
   }
   try {
     if (id) {
+      const memberId = Number(id);
+      const before = db.prepare("SELECT * FROM members WHERE id = ?").get(memberId);
+      if (!before) return renderMembers(res, { error: "Anggota tidak ditemukan." });
       db.prepare(
         "UPDATE members SET code=?, name=?, type=?, class_name=?, active=? WHERE id=?",
       ).run(
@@ -437,12 +517,33 @@ app.post("/members", requireAdmin, (req, res) => {
         type,
         class_name?.trim() || null,
         active,
-        id,
+        memberId,
       );
+      const after = db.prepare("SELECT * FROM members WHERE id = ?").get(memberId);
+      const action = before.active !== after.active
+        ? (after.active ? "member_activate" : "member_deactivate")
+        : "member_update";
+      recordActivity(req.session.user, {
+        action,
+        entityType: "member",
+        entityId: memberId,
+        description: `${action === "member_activate" ? "Mengaktifkan" : action === "member_deactivate" ? "Menonaktifkan" : "Mengubah data"} anggota ${after.name} (${after.code}).`,
+        oldValue: memberAuditValue(before),
+        newValue: memberAuditValue(after),
+      });
     } else {
-      db.prepare(
+      const result = db.prepare(
         "INSERT INTO members (code,name,type,class_name) VALUES (?,?,?,?)",
       ).run(code.trim(), name.trim(), type, class_name?.trim() || null);
+      const created = db.prepare("SELECT * FROM members WHERE id = ?").get(result.lastInsertRowid);
+      recordActivity(req.session.user, {
+        action: "member_create",
+        entityType: "member",
+        entityId: created.id,
+        description: `Menambahkan anggota ${created.name} (${created.code}).`,
+        oldValue: null,
+        newValue: memberAuditValue(created),
+      });
     }
     res.redirect("/members");
   } catch (e) {
@@ -457,7 +558,18 @@ app.post("/members", requireAdmin, (req, res) => {
 app.post("/members/:id/delete", requireAdmin, (req, res) => {
   const id = Number(req.params.id);
   if (Number.isInteger(id) && id > 0) {
-    db.prepare("DELETE FROM members WHERE id = ?").run(id);
+    const before = db.prepare("SELECT * FROM members WHERE id = ?").get(id);
+    const result = db.prepare("DELETE FROM members WHERE id = ?").run(id);
+    if (before && result.changes) {
+      recordActivity(req.session.user, {
+        action: "member_delete",
+        entityType: "member",
+        entityId: id,
+        description: `Menghapus anggota ${before.name} (${before.code}) beserta data absensinya.`,
+        oldValue: memberAuditValue(before),
+        newValue: null,
+      });
+    }
   }
   res.redirect("/members");
 });
@@ -500,9 +612,20 @@ app.get("/members/:id/qr.svg", requireAdmin, async (req, res) => {
 app.post("/members/:id/regenerate-qr", requireAdmin, (req, res) => {
   const id = Number(req.params.id);
   if (Number.isInteger(id) && id > 0) {
-    db.prepare(
+    const member = db.prepare("SELECT id, code, name FROM members WHERE id = ?").get(id);
+    const result = db.prepare(
       "UPDATE members SET qr_token = lower(hex(randomblob(16))) WHERE id = ?",
     ).run(id);
+    if (member && result.changes) {
+      recordActivity(req.session.user, {
+        action: "qr_regenerate",
+        entityType: "member",
+        entityId: id,
+        description: `Menerbitkan ulang QR anggota ${member.name} (${member.code}).`,
+        oldValue: { qr: "token lama" },
+        newValue: { qr: "token baru" },
+      });
+    }
   }
   res.redirect(`/members/cards?id=${id}&regenerated=1`);
 });
@@ -573,6 +696,14 @@ app.post("/api/scan", requireAdminApi, (req, res) => {
     .get(member.id, date);
 
   if (existing && existing.status === "hadir") {
+    recordActivity(req.session.user, {
+      action: "qr_duplicate",
+      entityType: "attendance",
+      entityId: member.id,
+      description: `Pemindaian QR berulang untuk ${member.name} (${member.code}) pada ${date}; kehadiran tidak dibuat ulang.`,
+      oldValue: { status: existing.status, check_in_time: existing.check_in_time },
+      newValue: { status: existing.status, result: "duplikat" },
+    });
     return res.json({
       ok: true,
       kind: "duplicate",
@@ -589,6 +720,15 @@ app.post("/api/scan", requireAdminApi, (req, res) => {
     ON CONFLICT(member_id, date) DO UPDATE SET
       status = 'hadir', check_in_time = excluded.check_in_time, source = 'qr'`,
   ).run(member.id, date, time);
+
+  recordActivity(req.session.user, {
+    action: "qr_attendance",
+    entityType: "attendance",
+    entityId: member.id,
+    description: `Mencatat kehadiran QR ${member.name} (${member.code}) pada ${date} pukul ${time}.`,
+    oldValue: existing ? { status: existing.status } : null,
+    newValue: { status: "hadir", date, check_in_time: time, source: "qr" },
+  });
 
   res.json({
     ok: true,
@@ -633,20 +773,64 @@ app.post("/attendance", requireAdmin, (req, res) => {
     ON CONFLICT(member_id,date) DO UPDATE SET status=excluded.status, note=excluded.note,
       check_in_time = CASE WHEN excluded.status = 'hadir' THEN attendance.check_in_time END,
       source = CASE WHEN excluded.status = 'hadir' THEN attendance.source ELSE 'manual' END`);
-  const exists = db.prepare("SELECT 1 FROM members WHERE id = ?");
+  const getMember = db.prepare("SELECT id, code, name, type FROM members WHERE id = ?");
+  const getExisting = db.prepare("SELECT status, note FROM attendance WHERE member_id = ? AND date = ?");
   db.transaction(() => {
     for (const [key, st] of Object.entries(req.body)) {
       const m = /^status_(\d+)$/.exec(key);
-      if (!m || !STATUSES.includes(st) || !exists.get(Number(m[1]))) continue;
-      up.run(
-        Number(m[1]),
-        date,
-        st,
-        String(req.body["note_" + m[1]] || "").trim() || null,
-      );
+      if (!m || !STATUSES.includes(st)) continue;
+      const memberId = Number(m[1]);
+      const member = getMember.get(memberId);
+      if (!member) continue;
+      const before = getExisting.get(memberId, date) || null;
+      const note = String(req.body["note_" + memberId] || "").trim() || null;
+      const changed = !before || before.status !== st || (before.note || null) !== note;
+      up.run(memberId, date, st, note);
+      if (changed) {
+        recordActivity(req.session.user, {
+          action: before ? "attendance_update" : "attendance_create",
+          entityType: "attendance",
+          entityId: memberId,
+          description: `${before ? "Mengoreksi" : "Mencatat"} absensi ${member.name} (${member.code}) tanggal ${date}: ${STATUS_LABELS[st]}.`,
+          oldValue: before ? { status: before.status, note: before.note || null } : null,
+          newValue: { status: st, note },
+        });
+      }
     }
   })();
   res.redirect(`/attendance?date=${date}&saved=1`);
+});
+
+// ---------- Log aktivitas (khusus Pimpinan, hanya-baca) ----------
+app.get("/activity-logs", requirePimpinan, (req, res) => {
+  const from = DATE_RE.test(req.query.from || "") ? req.query.from : "";
+  const to = DATE_RE.test(req.query.to || "") ? req.query.to : "";
+  const actorId = /^\d+$/.test(req.query.actor || "") ? Number(req.query.actor) : null;
+  const action = ACTIVITY_ACTIONS.includes(req.query.action) ? req.query.action : "";
+  const clauses = [];
+  const params = [];
+  if (from) { clauses.push("substr(created_at, 1, 10) >= ?"); params.push(from); }
+  if (to) { clauses.push("substr(created_at, 1, 10) <= ?"); params.push(to); }
+  if (actorId) { clauses.push("actor_id = ?"); params.push(actorId); }
+  if (action) { clauses.push("action = ?"); params.push(action); }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const logs = db.prepare(
+    `SELECT * FROM activity_logs ${where} ORDER BY id DESC LIMIT 300`,
+  ).all(...params).map((row) => ({
+    ...row,
+    actionLabel: ACTIVITY_LABELS[row.action] || row.action,
+  }));
+  const actors = db.prepare(
+    `SELECT actor_id, actor_name, actor_role FROM activity_logs
+     WHERE actor_id IS NOT NULL GROUP BY actor_id, actor_name, actor_role
+     ORDER BY actor_name`,
+  ).all();
+  res.render("activity-logs", {
+    logs,
+    actors,
+    actionOptions: ACTIVITY_ACTIONS.map((value) => ({ value, label: ACTIVITY_LABELS[value] })),
+    filters: { from, to, actor: actorId ? String(actorId) : "", action },
+  });
 });
 
 // ---------- Rekap & laporan ----------
